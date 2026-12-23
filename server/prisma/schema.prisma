@@ -1,0 +1,176 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  EMPLOYEE
+  HOD
+  HR
+  HR_MANAGER
+  GM
+  ADMIN
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+enum CountMode {
+  WORKING   // skip weekends and public holidays
+  CALENDAR  // every day between start and end
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum Stage {
+  HOD
+  HR
+  HR_MANAGER
+  GM
+}
+
+enum HalfDay {
+  NONE
+  FIRST_HALF
+  SECOND_HALF
+}
+
+enum Decision {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  CANCELLED
+  SKIPPED
+  EDITED
+}
+
+model Employee {
+  id              Int       @id @default(autoincrement())
+  code            String    @unique
+  name            String
+  email           String    @unique
+  entraOid        String?   @unique
+  company         String    @default("Evertech IT Infrastructure LLC")
+  department      String?
+  designation     String?
+  gender          Gender?
+  joinDate        DateTime  @db.Date
+  probationMonths Int?      // null = use company setting
+  roles           Role[]    @default([EMPLOYEE])
+  hodId           Int?
+  hod             Employee? @relation("HodReports", fields: [hodId], references: [id])
+  reports         Employee[] @relation("HodReports")
+  /// Annual-leave balance brought forward into alOpeningYear
+  alOpeningBalance Decimal  @default(0) @db.Decimal(6, 2)
+  /// Leave year (start year) that alOpeningBalance belongs to. Later years carry forward automatically.
+  alOpeningYear   Int?
+  active          Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  requests        LeaveRequest[] @relation("RequestEmployee")
+  createdRequests LeaveRequest[] @relation("RequestCreatedBy")
+  actions         Approval[]
+}
+
+model LeaveType {
+  id                  Int       @id @default(autoincrement())
+  code                String    @unique
+  name                String
+  color               String    @default("#4f7d63")
+  countMode           CountMode @default(WORKING)
+  /// Days per leave year. null = no cap (e.g. unpaid). AL uses accrual instead.
+  annualDays          Decimal?  @db.Decimal(6, 2)
+  accrues             Boolean   @default(false) // AL: earned monthly
+  paid                Boolean   @default(true)
+  allowDuringProbation Boolean  @default(false)
+  requiresDocument    Boolean   @default(false)
+  /// Only after this many months of service (e.g. study leave: 24)
+  minServiceMonths    Int       @default(0)
+  gender              Gender?
+  /// Can be taken once in the whole employment (e.g. Hajj)
+  oncePerEmployment   Boolean   @default(false)
+  description         String?
+  sortOrder           Int       @default(0)
+  active              Boolean   @default(true)
+  requests            LeaveRequest[]
+}
+
+model Holiday {
+  id        Int      @id @default(autoincrement())
+  date      DateTime @unique @db.Date
+  name      String
+  /// true while an Islamic holiday is still waiting for moon-sighting confirmation
+  tentative Boolean  @default(false)
+}
+
+model LeaveRequest {
+  id            Int           @id @default(autoincrement())
+  number        String        @unique
+  employeeId    Int
+  employee      Employee      @relation("RequestEmployee", fields: [employeeId], references: [id])
+  leaveTypeId   Int
+  leaveType     LeaveType     @relation(fields: [leaveTypeId], references: [id])
+  startDate     DateTime      @db.Date
+  endDate       DateTime      @db.Date
+  halfDay       HalfDay       @default(NONE)
+  days          Decimal       @db.Decimal(6, 2)
+  /// How HR split the days. Defaults are suggested by the rules engine.
+  fullPayDays   Decimal       @default(0) @db.Decimal(6, 2)
+  halfPayDays   Decimal       @default(0) @db.Decimal(6, 2)
+  unpaidDays    Decimal       @default(0) @db.Decimal(6, 2)
+  reason        String?
+  contactWhileAway String?
+  handoverTo    String?
+  status        RequestStatus @default(PENDING)
+  currentStage  Stage?
+  warnings      String[]      @default([])
+  createdById   Int
+  createdBy     Employee      @relation("RequestCreatedBy", fields: [createdById], references: [id])
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  approvals     Approval[]
+  attachments   Attachment[]
+
+  @@index([employeeId, startDate])
+  @@index([status, currentStage])
+}
+
+model Approval {
+  id         Int          @id @default(autoincrement())
+  requestId  Int
+  request    LeaveRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  stage      Stage?
+  actorId    Int?
+  actor      Employee?    @relation(fields: [actorId], references: [id])
+  decision   Decision
+  comment    String?
+  createdAt  DateTime     @default(now())
+}
+
+model Attachment {
+  id         Int          @id @default(autoincrement())
+  requestId  Int
+  request    LeaveRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  fileName   String
+  storedName String       @unique
+  mimeType   String
+  size       Int
+  createdAt  DateTime     @default(now())
+}
+
+model Setting {
+  key   String @id
+  value Json
+}
