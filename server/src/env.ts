@@ -8,6 +8,16 @@ function req(name: string, fallback?: string): string {
   return v;
 }
 
+/** A whole number above 0; anything else (e.g. "10 MB") falls back, with a warning. */
+function positiveInt(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (Number.isInteger(n) && n > 0) return n;
+  console.warn(`${name}="${raw}" is not a whole number above 0; using ${fallback}.`);
+  return fallback;
+}
+
 const entraConfigured = Boolean(
   process.env.ENTRA_TENANT_ID && process.env.ENTRA_CLIENT_ID && process.env.ENTRA_CLIENT_SECRET,
 );
@@ -18,7 +28,7 @@ export const env = {
   appUrl: (process.env.APP_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
   sessionSecret: req('SESSION_SECRET', isProd ? undefined : 'dev-only-secret-change-me'),
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
-  maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 10),
+  maxUploadMb: positiveInt('MAX_UPLOAD_MB', 10),
   entra: {
     configured: entraConfigured,
     tenantId: process.env.ENTRA_TENANT_ID ?? '',

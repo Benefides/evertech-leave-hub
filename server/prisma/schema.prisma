@@ -4,7 +4,10 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // App traffic: Neon's pooled connection (-pooler host).
+  url       = env("DATABASE_URL")
+  // Migrations: Neon's direct connection (PgBouncer can't run them).
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 enum Role {
