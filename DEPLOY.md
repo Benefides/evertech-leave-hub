@@ -157,6 +157,7 @@ Save the output as `SESSION_SECRET`. Never reuse it or share it.
    | `SMTP_PASS` | from Step 4 |
    | `MAIL_FROM` | `Evertech Leave Hub <leave@evertechme.com>` |
    | `MAX_UPLOAD_MB` | `10` |
+   | `ADMIN_PASSWORD` | a long random password (12+ characters) for **/admin**. Leave it out to switch /admin off. |
    | `UPLOAD_DIR` | **Starter only:** `/var/data/uploads` (leave it out on Free) |
 
    **Never add `AUTH_MODE`.**

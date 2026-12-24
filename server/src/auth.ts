@@ -20,10 +20,10 @@ declare module 'express-serve-static-core' {
   }
 }
 
-function setSession(res: Response, employeeId: number) {
-  const token = jwt.sign({ sub: String(employeeId) }, env.sessionSecret, { expiresIn: `${SESSION_DAYS}d` });
+function setSession(res: Response, employeeId: number, hours = SESSION_DAYS * 24) {
+  const token = jwt.sign({ sub: String(employeeId) }, env.sessionSecret, { expiresIn: `${hours}h` });
   res.cookie(COOKIE, token, {
-    httpOnly: true, sameSite: 'lax', secure: env.isProd, maxAge: SESSION_DAYS * 86_400_000, path: '/',
+    httpOnly: true, sameSite: 'lax', secure: env.isProd, maxAge: hours * 3_600_000, path: '/',
   });
 }
 
@@ -33,7 +33,8 @@ export async function loadUser(req: Request, _res: Response, next: NextFunction)
     try {
       const payload = jwt.verify(token, env.sessionSecret) as { sub: string };
       const user = await prisma.employee.findFirst({ where: { id: Number(payload.sub), active: true } });
-      if (user) req.user = user;
+      // The /admin account stops working as soon as ADMIN_PASSWORD is removed.
+      if (user && !(user.isSystem && !env.adminPassword)) req.user = user;
     } catch { /* expired or tampered: treat as signed out */ }
   }
   next();
@@ -65,7 +66,7 @@ const cryptoProvider = new CryptoProvider();
 export const authRouter = Router();
 
 authRouter.get('/api/auth/config', (_req, res) => {
-  res.json({ entra: env.entra.configured, devLogin: env.devLogin });
+  res.json({ entra: env.entra.configured, devLogin: env.devLogin, adminLogin: Boolean(env.adminPassword) });
 });
 
 authRouter.post('/api/auth/logout', (_req, res) => {
@@ -124,11 +125,59 @@ authRouter.get('/auth/callback', async (req, res) => {
   }
 });
 
+// ----- /admin password sign-in -----
+// One shared password (ADMIN_PASSWORD) signs in as a hidden system admin account.
+// That account can change settings, workflow, employees, managers and roles, but is
+// never listed as staff, never approves leave and cannot apply for leave itself.
+
+const ADMIN_SESSION_HOURS = 12;
+const SYSTEM_ADMIN = { code: '__ADMIN__', email: 'admin@leavehub.invalid', name: 'Leave Hub Admin' };
+const MAX_FAILS = 5;
+const FAIL_WINDOW_MS = 15 * 60_000;
+const fails = new Map<string, { count: number; until: number }>();
+
+function samePassword(given: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(given).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+authRouter.post('/api/auth/admin-login', async (req, res) => {
+  if (!env.adminPassword) return res.status(404).json({ error: 'Admin sign-in is not enabled.' });
+  const key = req.ip ?? 'unknown';
+  const now = Date.now();
+  const f = fails.get(key);
+  if (f && f.until > now && f.count >= MAX_FAILS) {
+    const mins = Math.ceil((f.until - now) / 60_000);
+    return res.status(429).json({ error: `Too many attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.` });
+  }
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!password || !samePassword(password, env.adminPassword)) {
+    const entry = f && f.until > now ? f : { count: 0, until: now + FAIL_WINDOW_MS };
+    entry.count += 1;
+    fails.set(key, entry);
+    console.warn(`Failed /admin sign-in from ${key} (${entry.count}/${MAX_FAILS})`);
+    await new Promise((r) => setTimeout(r, 600)); // slow down guessing
+    return res.status(401).json({ error: 'Wrong password.' });
+  }
+  fails.delete(key);
+  const admin = await prisma.employee.upsert({
+    where: { code: SYSTEM_ADMIN.code },
+    create: {
+      ...SYSTEM_ADMIN, isSystem: true, joinDate: new Date(), roles: ['EMPLOYEE', 'ADMIN'],
+    },
+    update: { isSystem: true, active: true, roles: ['EMPLOYEE', 'ADMIN'] },
+  });
+  console.log(`/admin sign-in from ${key}`);
+  setSession(res, admin.id, ADMIN_SESSION_HOURS);
+  res.json({ ok: true });
+});
+
 // ----- Local testing only -----
 authRouter.get('/api/auth/dev-users', async (_req, res) => {
   if (!env.devLogin) return res.status(404).end();
   const users = await prisma.employee.findMany({
-    where: { active: true }, orderBy: { name: 'asc' },
+    where: { active: true, isSystem: false }, orderBy: { name: 'asc' },
     select: { id: true, name: true, code: true, roles: true, designation: true },
   });
   res.json(users);
@@ -136,7 +185,7 @@ authRouter.get('/api/auth/dev-users', async (_req, res) => {
 
 authRouter.post('/api/auth/dev-login', async (req, res) => {
   if (!env.devLogin) return res.status(404).end();
-  const user = await prisma.employee.findFirst({ where: { id: Number(req.body?.employeeId), active: true } });
+  const user = await prisma.employee.findFirst({ where: { id: Number(req.body?.employeeId), active: true, isSystem: false } });
   if (!user) return res.status(404).json({ error: 'No such employee' });
   setSession(res, user.id);
   res.json({ ok: true });

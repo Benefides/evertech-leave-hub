@@ -79,6 +79,8 @@ model Employee {
   /// Leave year (start year) that alOpeningBalance belongs to. Later years carry forward automatically.
   alOpeningYear   Int?
   active          Boolean   @default(true)
+  /// The /admin password account: hidden from staff lists, balances and approvers.
+  isSystem        Boolean   @default(false)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 

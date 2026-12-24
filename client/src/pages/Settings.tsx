@@ -7,6 +7,20 @@ import { DAY_NAMES, MONTH_NAMES } from '../format';
 
 const STAGES: Stage[] = ['HOD', 'HR', 'HR_MANAGER', 'GM'];
 
+const STAGE_WHO: Record<Stage, string> = {
+  HOD: "The employee's manager",
+  HR: 'Anyone with the HR role',
+  HR_MANAGER: 'Anyone with the HR Manager role',
+  GM: 'Anyone with the GM role',
+};
+
+/** Copy of list with item i moved one place up (-1) or down (+1). */
+function move<T>(list: T[], i: number, by: -1 | 1): T[] {
+  const out = [...list];
+  [out[i], out[i + by]] = [out[i + by], out[i]];
+  return out;
+}
+
 export default function SettingsPage() {
   const { refreshMe } = useApp();
   const [s, setS] = useState<Settings | null>(null);
@@ -91,16 +105,31 @@ export default function SettingsPage() {
           </Field>
         </div>
 
-        <h3>Approval chain</h3>
-        <p className="muted">Requests go through the ticked stages in this order. A stage is skipped when nobody other than the applicant can approve it.</p>
-        <div className="chain">
-          {STAGES.map((st, i) => (
-            <label key={st} className={`chain-step ${s.stages.includes(st) ? 'on' : ''}`}>
-              <input type="checkbox" checked={s.stages.includes(st)} onChange={() => set('stages', s.stages.includes(st) ? s.stages.filter((x) => x !== st) : STAGES.filter((x) => x === st || s.stages.includes(x)))} />
-              <span className="chain-num">{i + 1}</span> {s.stageLabels[st]}
-            </label>
+        <h3>Approval workflow</h3>
+        <p className="muted">Requests go through the switched-on stages from top to bottom. Use the arrows to change the order. A stage is skipped when nobody other than the applicant can approve it. Requests already waiting continue with any stage they have not been through yet.</p>
+        <ol className="workflow">
+          {s.stages.map((st, i) => (
+            <li key={st} className="workflow-step on">
+              <span className="chain-num">{i + 1}</span>
+              <span className="workflow-name">{s.stageLabels[st]}<span className="workflow-who">{STAGE_WHO[st]}</span></span>
+              <span className="workflow-actions">
+                <button type="button" className="btn btn-ghost btn-sm" disabled={i === 0} onClick={() => set('stages', move(s.stages, i, -1))} aria-label={`Move ${s.stageLabels[st]} up`}>↑</button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={i === s.stages.length - 1} onClick={() => set('stages', move(s.stages, i, 1))} aria-label={`Move ${s.stageLabels[st]} down`}>↓</button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={s.stages.length === 1} title={s.stages.length === 1 ? 'At least one stage is needed' : undefined} onClick={() => set('stages', s.stages.filter((x) => x !== st))}>Turn off</button>
+              </span>
+            </li>
           ))}
-        </div>
+          {STAGES.filter((st) => !s.stages.includes(st)).map((st) => (
+            <li key={st} className="workflow-step off">
+              <span className="chain-num">–</span>
+              <span className="workflow-name">{s.stageLabels[st]}<span className="workflow-who">{STAGE_WHO[st]}</span></span>
+              <span className="workflow-actions">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => set('stages', [...s.stages, st])}>Turn on</button>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <p className="foot-note">Who approves each stage is set on the Employees page: the employee's Head of Department (manager), or anyone with the HR, HR Manager or GM role. Click <strong>Save settings</strong> to apply.</p>
       </div>
 
       <div className="card table-card">

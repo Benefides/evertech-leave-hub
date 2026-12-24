@@ -49,6 +49,8 @@ It runs on its own and does not sync with Odoo.
 - **Employees:** add, edit and deactivate staff; set HOD, roles and AL brought forward. CSV import accepts DD/MM/YYYY dates; there is a template on the import screen.
 - **Leave settings:** weekend, probation, annual leave days added per completed month (or the full 12-month amount up front), carry-forward cap, approval stages, and leave types (days, working or calendar days, paid, paid in probation, document required, colour, active).
 
+**Admin page (`/admin`):** with `ADMIN_PASSWORD` set, `/admin` signs in with that password as a hidden admin account. From there you can change settings, set the approval workflow (switch stages on or off and change their order), add employees, and set managers (HOD) and roles. That account is never listed as staff, never approves leave and can't apply for leave itself. It can apply on behalf of an employee. Five wrong passwords lock that address out for 15 minutes, and sessions last 12 hours. Removing `ADMIN_PASSWORD` signs the account out everywhere.
+
 **Roles:** Employee · Head of Dept (anyone set as someone's HOD) · HR · HR Manager · GM · Admin.
 
 ## Run it locally

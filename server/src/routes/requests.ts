@@ -194,9 +194,12 @@ const applyBody = z.object({
 });
 
 async function resolveApplicant(user: Employee, employeeId?: number) {
-  if (!employeeId || employeeId === user.id) return user;
+  if (!employeeId || employeeId === user.id) {
+    if (user.isSystem) throw HttpError(400, 'The admin account cannot apply for leave. Choose an employee.');
+    return user;
+  }
   if (!hasRole(user, 'HR', 'HR_MANAGER', 'ADMIN')) throw HttpError(403, 'Only HR can apply for someone else.');
-  const emp = await prisma.employee.findFirst({ where: { id: employeeId, active: true } });
+  const emp = await prisma.employee.findFirst({ where: { id: employeeId, active: true, isSystem: false } });
   if (!emp) throw HttpError(404, 'Employee not found');
   return emp;
 }
@@ -333,7 +336,9 @@ requestsRouter.post('/api/requests/:id/approve', async (req, res) => {
   if (!canAct(user, r, r.employee)) throw HttpError(403, 'This request is not waiting for you.');
   const s = await getSettings();
   const from = r.currentStage as Stage;
-  const { stage, skipped } = await nextStage(from, r.employee, s);
+  const history = await prisma.approval.findMany({ where: { requestId: r.id, stage: { not: null } }, select: { stage: true } });
+  const done = history.map((h) => h.stage as Stage);
+  const { stage, skipped } = await nextStage(from, r.employee, s, done);
 
   await prisma.$transaction(async (tx) => {
     // Guard against two approvers acting at the same moment

@@ -7,7 +7,7 @@ export interface Me {
   id: number; code: string; name: string; email: string; department: string | null; designation: string | null;
   gender: 'MALE' | 'FEMALE' | null; joinDate: string; probationEnds: string; inProbation: boolean; roles: Role[];
   hodName: string | null; hasTeam: boolean; seesAll: boolean; canManagePeople: boolean; canManageSetup: boolean;
-  canApplyForOthers: boolean; isApprover: boolean; waitingForMe: number;
+  canApplyForOthers: boolean; isSystemAdmin: boolean; isApprover: boolean; waitingForMe: number;
   settings: { companyName: string; weekendDays: number[]; leaveYear: string };
 }
 

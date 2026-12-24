@@ -27,20 +27,24 @@ export async function approversFor(stage: Stage, applicant: Applicant): Promise<
     return hod ? [hod] : [];
   }
   return prisma.employee.findMany({
-    where: { active: true, roles: { has: stage as Role }, id: { not: applicant.id } },
+    where: { active: true, isSystem: false, roles: { has: stage as Role }, id: { not: applicant.id } },
     orderBy: { name: 'asc' },
   });
 }
 
-/** Next stage after `from` (or the first when from is null) that has at least one approver. */
+/**
+ * The next stage with at least one approver: the first stage in the current chain that this
+ * request has not been through yet. `done` lists stages already approved or skipped, and `from`
+ * is the stage being approved now. Going by "not done yet" (not "after `from`") keeps pending
+ * requests right when an admin reorders or changes the chain while they are in progress.
+ */
 export async function nextStage(
-  from: Stage | null, applicant: Applicant, s: CompanySettings,
+  from: Stage | null, applicant: Applicant, s: CompanySettings, done: Stage[] = [],
 ): Promise<{ stage: Stage | null; skipped: Stage[] }> {
-  const order = s.stages;
-  let i = from == null ? 0 : order.indexOf(from) + 1;
+  const passed = new Set<Stage>(from ? [...done, from] : done);
   const skipped: Stage[] = [];
-  for (; i < order.length; i++) {
-    const st = order[i];
+  for (const st of s.stages) {
+    if (passed.has(st)) continue;
     if ((await approversFor(st, applicant)).length > 0) return { stage: st, skipped };
     skipped.push(st);
   }

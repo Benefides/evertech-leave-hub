@@ -9,7 +9,8 @@ import { fmtNum, todayISO } from '../format';
 export default function ApplyModal({ onClose, onCreated }: { onClose: () => void; onCreated: (r: LeaveRequest) => void }) {
   const { me, leaveTypes } = useApp();
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [employeeId, setEmployeeId] = useState<number>(me.id);
+  // The /admin account has no leave of its own, so it must pick an employee (0 = none yet).
+  const [employeeId, setEmployeeId] = useState<number>(me.isSystemAdmin ? 0 : me.id);
   const [typeId, setTypeId] = useState<number>(leaveTypes[0]?.id ?? 0);
   const [start, setStart] = useState(todayISO());
   const [end, setEnd] = useState(todayISO());
@@ -37,7 +38,7 @@ export default function ApplyModal({ onClose, onCreated }: { onClose: () => void
 
   useEffect(() => {
     if (!start || !end || !typeId) return;
-    if (end < start) { setPreview(null); return; }
+    if (!employeeId || end < start) { setPreview(null); return; }
     const t = setTimeout(async () => {
       try {
         const p = await api.post<Evaluation>('/api/requests/preview', {
@@ -82,9 +83,11 @@ export default function ApplyModal({ onClose, onCreated }: { onClose: () => void
       <div className="apply-grid">
         <div className="apply-form">
           {me.canApplyForOthers ? (
-            <Field label="Employee" hint={employeeId !== me.id ? 'You are applying on their behalf. They will be notified.' : undefined}>
+            <Field label="Employee" hint={employeeId && employeeId !== me.id ? 'You are applying on their behalf. They will be notified.' : undefined}>
               <select value={employeeId} onChange={(e) => setEmployeeId(Number(e.target.value))}>
-                <option value={me.id}>Myself ({me.name})</option>
+                {me.isSystemAdmin
+                  ? <option value={0} disabled>Choose an employee…</option>
+                  : <option value={me.id}>Myself ({me.name})</option>}
                 {employees.filter((e) => e.id !== me.id).map((e) => <option key={e.id} value={e.id}>{e.name} · {e.code}</option>)}
               </select>
             </Field>

@@ -5,7 +5,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import type { Employee, Prisma, Role } from '@prisma/client';
 import { prisma } from '../db.js';
-import { getSettings, saveSettings, DEFAULT_SETTINGS } from '../settings.js';
+import { getSettings, saveSettings } from '../settings.js';
 import { addDays, parseISODate, toISODate, todayUTC } from '../dates.js';
 import { allBalances, inProbation, leaveYearBounds, probationEnd } from '../rules.js';
 import { ALL_ACCESS_ROLES, canView, hasRole, STAGE_LABEL, waitingForWhere } from '../workflow.js';
@@ -44,6 +44,7 @@ adminRouter.get('/api/me', async (req, res) => {
     canManagePeople: hasRole(u, ...MANAGE_PEOPLE),
     canManageSetup: hasRole(u, ...MANAGE_SETUP),
     canApplyForOthers: hasRole(u, 'HR', 'HR_MANAGER', 'ADMIN'),
+    isSystemAdmin: u.isSystem,
     isApprover: reports > 0 || hasRole(u, 'HR', 'HR_MANAGER', 'GM'),
     waitingForMe: waiting,
     settings: { companyName: s.companyName, weekendDays: s.weekendDays, leaveYear: leaveYearBounds(todayUTC(), s).label },
@@ -99,7 +100,7 @@ const settingsBody = z.object({
 adminRouter.put('/api/settings', async (req, res) => {
   need(req.user!, ...MANAGE_SETUP);
   const patch = settingsBody.parse(req.body);
-  if (patch.stages) patch.stages = DEFAULT_SETTINGS.stages.filter((st) => patch.stages!.includes(st)); // keep order
+  if (patch.stages) patch.stages = [...new Set(patch.stages)]; // admin's order, no duplicates
   res.json(await saveSettings(patch));
 });
 
@@ -159,6 +160,7 @@ adminRouter.get('/api/employees', async (req, res) => {
   const s = await getSettings();
   const includeInactive = req.query.inactive === '1';
   const where: Prisma.EmployeeWhereInput = {
+    isSystem: false,
     ...(includeInactive ? {} : { active: true }),
     ...(hasRole(u, ...ALL_ACCESS_ROLES) ? {} : { OR: [{ id: u.id }, { hodId: u.id }] }),
   };
@@ -198,6 +200,7 @@ adminRouter.post('/api/employees', async (req, res) => {
   need(req.user!, ...MANAGE_PEOPLE);
   const b = empBody.parse(req.body);
   if (b.roles.includes('ADMIN') && !hasRole(req.user!, 'ADMIN')) throw HttpError(403, 'Only an admin can grant admin access.');
+  if (b.hodId) await assertRealEmployee(b.hodId);
   const e = await prisma.employee.create({ data: empData(b, await currentYearStart()) as Prisma.EmployeeUncheckedCreateInput, include: { hod: { select: { id: true, name: true } } } });
   res.status(201).json(empDTO(e, await getSettings()));
 });
@@ -208,14 +211,22 @@ adminRouter.patch('/api/employees/:id', async (req, res) => {
   const id = Number(req.params.id);
   const b = empBody.partial().parse(req.body);
   const current = await prisma.employee.findUniqueOrThrow({ where: { id } });
+  if (current.isSystem) throw HttpError(400, 'The admin account is managed with ADMIN_PASSWORD, not here.');
   if (b.roles && (b.roles.includes('ADMIN') !== current.roles.includes('ADMIN')) && !hasRole(u, 'ADMIN')) {
     throw HttpError(403, 'Only an admin can change admin access.');
   }
   if (b.hodId === id) throw HttpError(400, 'An employee cannot be their own head of department.');
+  if (b.hodId) await assertRealEmployee(b.hodId);
   if (id === u.id && b.active === false) throw HttpError(400, 'You cannot deactivate yourself.');
   const e = await prisma.employee.update({ where: { id }, data: empData(b, await currentYearStart()), include: { hod: { select: { id: true, name: true } } } });
   res.json(empDTO(e, await getSettings()));
 });
+
+/** Head of department must be a real, active employee (not the /admin account). */
+async function assertRealEmployee(id: number) {
+  const e = await prisma.employee.findFirst({ where: { id, active: true, isSystem: false } });
+  if (!e) throw HttpError(400, 'Head of department not found.');
+}
 
 async function currentYearStart() {
   return leaveYearBounds(todayUTC(), await getSettings()).start.getUTCFullYear();
@@ -285,6 +296,7 @@ adminRouter.post('/api/employees/import', csvUpload.single('file'), async (req, 
         ...(get(r, 'company') ? { company: get(r, 'company') } : {}),
       });
       const existing = await prisma.employee.findUnique({ where: { code } });
+      if (existing?.isSystem) throw new Error('This code is reserved for the admin account.');
       const y = await currentYearStart();
       if (existing) await prisma.employee.update({ where: { code }, data: empData(b, y) });
       else await prisma.employee.create({ data: empData(b, y) as Prisma.EmployeeUncheckedCreateInput });
@@ -298,7 +310,7 @@ adminRouter.post('/api/employees/import', csvUpload.single('file'), async (req, 
   for (const l of hodLinks) {
     const hod = await prisma.employee.findUnique({ where: { code: l.hodCode } });
     const row = results.find((x) => x.code === l.code)!;
-    if (!hod) { row.message = `HOD code ${l.hodCode} not found`; continue; }
+    if (!hod || hod.isSystem) { row.message = `HOD code ${l.hodCode} not found`; continue; }
     if (hod.code === l.code) continue;
     await prisma.employee.update({ where: { code: l.code }, data: { hodId: hod.id } });
   }
@@ -311,7 +323,7 @@ adminRouter.get('/api/balances', async (req, res) => {
   const u = req.user!;
   const s = await getSettings();
   const asOf = req.query.asOf ? parseISODate(String(req.query.asOf)) : todayUTC();
-  const where: Prisma.EmployeeWhereInput = { active: true };
+  const where: Prisma.EmployeeWhereInput = { active: true, isSystem: false };
   if (req.query.employeeId) where.id = Number(req.query.employeeId);
   if (!hasRole(u, ...ALL_ACCESS_ROLES)) where.OR = [{ id: u.id }, { hodId: u.id }];
   if (req.query.scope === 'mine') where.id = u.id;

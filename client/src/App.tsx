@@ -9,6 +9,7 @@ import LoginPage from './pages/Login';
 import LeavePage from './pages/Leave';
 import EmployeesPage from './pages/Employees';
 import SettingsPage from './pages/Settings';
+import AdminLoginPage from './pages/AdminLogin';
 
 interface AppCtx {
   me: Me;
@@ -23,6 +24,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/admin" element={<AdminLoginPage />} />
         <Route path="/*" element={<Authed />} />
       </Routes>
     </BrowserRouter>
@@ -60,7 +62,7 @@ function Authed() {
           <Route path="/leave" element={<LeavePage />} />
           {me.canManagePeople || me.seesAll ? <Route path="/employees" element={<EmployeesPage />} /> : null}
           {me.canManageSetup ? <Route path="/settings" element={<SettingsPage />} /> : null}
-          <Route path="*" element={<Navigate to="/leave" replace />} />
+          <Route path="*" element={<Navigate to={me.isSystemAdmin ? '/settings' : '/leave'} replace />} />
         </Routes>
       </Shell>
     </Ctx.Provider>

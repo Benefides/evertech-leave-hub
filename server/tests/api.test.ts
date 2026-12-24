@@ -168,7 +168,8 @@ async function main() {
   const stats = await fatima.get('/api/requests/stats');
   check('stats add up', stats.data.total === stats.data.pending + stats.data.approved + stats.data.rejected + stats.data.cancelled, stats.data);
   const bal = await fatima.get('/api/balances?asOf=2027-06-30');
-  check('HR sees balances for everyone', bal.data.rows.length === 10, bal.data.rows.length);
+  const demoCodes = ['10001', '10002', '10003', '10004', '10005', '10006', '10007', '10008', '10009', '10010'];
+  check('HR sees balances for everyone', demoCodes.every((c) => bal.data.rows.some((r: any) => r.employee.code === c)), bal.data.rows.length);
   const jb = bal.data.rows.find((x: any) => x.employee.code === '10006').balances.find((b: any) => b.code === 'AL');
   check('Jibin AL 2027: 3 opening + 12.5 accrued − 4 used', jb.entitlement === 15.5 && jb.used === 4 && jb.available === 11.5, jb);
   const own = await jibin.get('/api/balances');
@@ -196,6 +197,74 @@ async function main() {
   check('upfront entitlement is monthly amount × 12', upfront.data.alDaysPerMonth === 3, upfront.data);
   const fullYear = (await priyaSetup.get(`/api/balances?asOf=2027-01-01&employeeId=${users['10006']}`)).data.rows[0].balances.find((b: any) => b.code === 'AL');
   check('upfront balance includes 36 days plus 3 carried days', fullYear.entitlement === 39, fullYear);
+
+  console.log('\nApproval workflow set by admin');
+  const gmW = await as('10001'); // GM
+  const omarW = await as('10005'); // Ayesha's and Rahul's HOD
+  const ayeshaW = await as('10009');
+  const rahul = await as('10010');
+  let wf = await priyaSetup.call('PUT', '/api/settings', { stages: ['GM', 'HOD'] });
+  check('admin sets custom order GM → HOD', JSON.stringify(wf.data.stages) === '["GM","HOD"]', wf.data.stages);
+  check('only HR Manager/Admin change the workflow', (await fatima.call('PUT', '/api/settings', { stages: ['HR'] })).status === 403);
+  check('workflow needs at least one stage', (await priyaSetup.call('PUT', '/api/settings', { stages: [] })).status === 400);
+  let wr = await ayeshaW.post('/api/requests', { leaveTypeId: types.AL, startDate: '2027-05-10', endDate: '2027-05-10' });
+  check('new request starts at first stage (GM)', wr.data.currentStage === 'GM', wr.data);
+  check('HOD cannot act before GM', (await omarW.post(`/api/requests/${wr.data.id}/approve`, {})).status === 403);
+  wr = await gmW.post(`/api/requests/${wr.data.id}/approve`, {});
+  check('after GM it goes to HOD', wr.data.currentStage === 'HOD' && wr.data.status === 'PENDING', wr.data);
+  wr = await omarW.post(`/api/requests/${wr.data.id}/approve`, {});
+  check('approved after the last stage', wr.data.status === 'APPROVED', wr.data);
+
+  wf = await priyaSetup.call('PUT', '/api/settings', { stages: ['HOD', 'HR', 'HR_MANAGER', 'GM'] });
+  let mid = await rahul.post('/api/requests', { leaveTypeId: types.AL, startDate: '2027-05-11', endDate: '2027-05-11' });
+  mid = await omarW.post(`/api/requests/${mid.data.id}/approve`, {});
+  check('pending request reaches HR', mid.data.currentStage === 'HR', mid.data);
+  await priyaSetup.call('PUT', '/api/settings', { stages: ['GM', 'HOD', 'HR', 'HR_MANAGER'] });
+  mid = await fatima.post(`/api/requests/${mid.data.id}/approve`, {});
+  check('reorder mid-way: next is GM (not yet done), not HR Manager', mid.data.currentStage === 'GM', mid.data);
+  mid = await gmW.post(`/api/requests/${mid.data.id}/approve`, {});
+  check('then HR Manager (HOD already done, not repeated)', mid.data.currentStage === 'HR_MANAGER', mid.data);
+  await priyaSetup.call('PUT', '/api/settings', { stages: ['HOD', 'HR', 'HR_MANAGER', 'GM'] });
+
+  console.log('\n/admin password sign-in');
+  const cfg = (await anon.get('/api/auth/config')).data;
+  const adminPw = process.env.ADMIN_PASSWORD;
+  if (!adminPw) {
+    check('admin sign-in off without ADMIN_PASSWORD', cfg.adminLogin === false, cfg);
+    check('admin-login refused when off', (await new Client().post('/api/auth/admin-login', { password: 'x' })).status === 404);
+  } else {
+    check('admin sign-in on', cfg.adminLogin === true, cfg);
+    const adm = new Client();
+    check('wrong password refused', (await adm.post('/api/auth/admin-login', { password: 'wrong-password' })).status === 401);
+    check('needs the CSRF header', (await adm.call('POST', '/api/auth/admin-login', { password: adminPw }, {})).status === 403);
+    check('right password signs in', (await adm.post('/api/auth/admin-login', { password: adminPw })).status === 200);
+    const me = (await adm.get('/api/me')).data;
+    check('signed in as system admin with setup rights', me.isSystemAdmin === true && me.canManageSetup && me.canManagePeople, me);
+    const staff = (await adm.get('/api/employees')).data;
+    check('admin account hidden from employee list', staff.length > 0 && !staff.some((e: any) => e.code === '__ADMIN__'), staff.length);
+    check('hidden from dev user list too', !(await anon.get('/api/auth/dev-users')).data.some((u: any) => u.code === '__ADMIN__'));
+    const bal = (await adm.get('/api/balances')).data.rows;
+    check('hidden from balances', !bal.some((r: any) => r.employee.code === '__ADMIN__'));
+    check('admin account cannot apply for itself', (await adm.post('/api/requests/preview', { leaveTypeId: types.AL, startDate: '2027-06-01', endDate: '2027-06-01' })).status === 400);
+    const onBehalf = await adm.post('/api/requests/preview', { employeeId: users['10007'], leaveTypeId: types.AL, startDate: '2027-06-01', endDate: '2027-06-01' });
+    check('admin can apply on behalf of an employee', onBehalf.status === 200, onBehalf.data);
+    const hodSet = await adm.call('PATCH', `/api/employees/${users['10010']}`, { hodId: users['10004'] });
+    check('admin sets a manager (HOD)', hodSet.status === 200 && hodSet.data.hodName === 'Anil Kumar', hodSet.data);
+    await adm.call('PATCH', `/api/employees/${users['10010']}`, { hodId: users['10005'] });
+    const roleSet = await adm.call('PATCH', `/api/employees/${users['10007']}`, { roles: ['EMPLOYEE', 'HR'] });
+    check('admin assigns a role', roleSet.status === 200 && roleSet.data.roles.includes('HR'), roleSet.data);
+    await adm.call('PATCH', `/api/employees/${users['10007']}`, { roles: ['EMPLOYEE'] });
+    const awf = await adm.call('PUT', '/api/settings', { stages: ['HR', 'HOD'] });
+    check('admin edits the workflow', JSON.stringify(awf.data.stages) === '["HR","HOD"]', awf.data);
+    await adm.call('PUT', '/api/settings', { stages: ['HOD', 'HR', 'HR_MANAGER', 'GM'] });
+    const meId = me.id;
+    check('admin account itself cannot be edited', (await adm.call('PATCH', `/api/employees/${meId}`, { name: 'x' })).status === 400);
+    check('cannot be chosen as someone\'s HOD', (await adm.call('PATCH', `/api/employees/${users['10010']}`, { hodId: meId })).status === 400);
+    const att = new Client();
+    for (let i = 0; i < 5; i++) await att.post('/api/auth/admin-login', { password: `guess-${i}` });
+    const locked = await att.post('/api/auth/admin-login', { password: adminPw });
+    check('locked after 5 wrong tries (even with right password)', locked.status === 429, locked);
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
