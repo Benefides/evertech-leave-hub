@@ -18,6 +18,13 @@ function positiveInt(name: string, fallback: number): number {
   return fallback;
 }
 
+/** The variable's value, trimmed; a blank value counts as not set. */
+function opt(name: string): string | undefined {
+  return process.env[name]?.trim() || undefined;
+}
+
+const appUrl = (opt('APP_URL') ?? 'http://localhost:5173').replace(/\/$/, '');
+
 const entraConfigured = Boolean(
   process.env.ENTRA_TENANT_ID && process.env.ENTRA_CLIENT_ID && process.env.ENTRA_CLIENT_SECRET,
 );
@@ -25,7 +32,7 @@ const entraConfigured = Boolean(
 export const env = {
   isProd,
   port: Number(process.env.PORT ?? 4000),
-  appUrl: (process.env.APP_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
+  appUrl,
   sessionSecret: req('SESSION_SECRET', isProd ? undefined : 'dev-only-secret-change-me'),
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
   maxUploadMb: positiveInt('MAX_UPLOAD_MB', 10),
@@ -34,7 +41,8 @@ export const env = {
     tenantId: process.env.ENTRA_TENANT_ID ?? '',
     clientId: process.env.ENTRA_CLIENT_ID ?? '',
     clientSecret: process.env.ENTRA_CLIENT_SECRET ?? '',
-    redirectUri: process.env.ENTRA_REDIRECT_URI ?? 'http://localhost:4000/auth/callback',
+    // Blank or missing: the app's own address + /auth/callback.
+    redirectUri: opt('ENTRA_REDIRECT_URI') ?? (isProd ? `${appUrl}/auth/callback` : 'http://localhost:4000/auth/callback'),
   },
   /** Pick-a-user login for local testing. Never on in production unless forced. */
   devLogin:
