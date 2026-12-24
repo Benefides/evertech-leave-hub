@@ -430,3 +430,6 @@ select:focus, input:focus, textarea:focus { border-color: var(--forest); }
   .form-grid .span2, .d-grid .span2 { grid-column: span 1; }
   .banner { padding: 20px; }
 }
+
+.new-type { border-top: 1px solid var(--line, #e3e5dc); border-bottom: 1px solid var(--line, #e3e5dc); background: #fafbf7; }
+.new-type-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }

@@ -69,7 +69,28 @@ const typeBody = z.object({
   requiresDocument: z.boolean().optional(),
   minServiceMonths: z.number().int().min(0).max(120).optional(),
   description: z.string().max(500).nullable().optional(),
+  gender: z.enum(['MALE', 'FEMALE']).nullable().optional(),
+  oncePerEmployment: z.boolean().optional(),
   active: z.boolean().optional(),
+});
+
+// SL and ML carry the UAE pay bands in rules.ts, so a new type must not take those codes.
+const RESERVED_TYPE_CODES = ['SL', 'ML'];
+const newTypeBody = typeBody.extend({
+  name: z.string().trim().min(1).max(60),
+  code: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9]{1,7}$/, 'Code: 2–8 letters or digits, starting with a letter'),
+});
+
+const typeDTO = (t: { annualDays: Prisma.Decimal | null }) => ({ ...t, annualDays: t.annualDays == null ? null : Number(t.annualDays) });
+
+adminRouter.post('/api/leave-types', async (req, res) => {
+  need(req.user!, ...MANAGE_SETUP);
+  const b = newTypeBody.parse(req.body);
+  if (RESERVED_TYPE_CODES.includes(b.code)) throw HttpError(400, `Code ${b.code} is reserved for a built-in leave type.`);
+  if (await prisma.leaveType.findUnique({ where: { code: b.code } })) throw HttpError(409, `A leave type with code ${b.code} already exists.`);
+  const last = await prisma.leaveType.aggregate({ _max: { sortOrder: true } });
+  const t = await prisma.leaveType.create({ data: { ...b, sortOrder: (last._max.sortOrder ?? 0) + 1 } });
+  res.status(201).json(typeDTO(t));
 });
 
 adminRouter.patch('/api/leave-types/:id', async (req, res) => {

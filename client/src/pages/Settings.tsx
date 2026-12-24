@@ -26,6 +26,7 @@ export default function SettingsPage() {
   const [s, setS] = useState<Settings | null>(null);
   const [types, setTypes] = useState<LeaveType[] | null>(null);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     api.get<Settings>('/api/settings').then(setS);
@@ -133,7 +134,18 @@ export default function SettingsPage() {
       </div>
 
       <div className="card table-card">
-        <div className="card-head"><h3>Leave types</h3><span className="muted">Changes save as you edit</span></div>
+        <div className="card-head">
+          <h3>Leave types</h3>
+          <span className="muted">Changes save as you edit</span>
+          {!adding ? <button className="btn btn-primary btn-sm" onClick={() => setAdding(true)}>+ Add leave type</button> : null}
+        </div>
+        {adding ? (
+          <NewLeaveType
+            existingCodes={types.map((t) => t.code)}
+            onCancel={() => setAdding(false)}
+            onCreated={async (t) => { setTypes([...types, t]); setAdding(false); await refreshMe(); setMsg({ kind: 'ok', text: `${t.name} added. Staff can apply for it now.` }); }}
+          />
+        ) : null}
         <div className="table-scroll">
           <table className="table types-table">
             <thead>
@@ -170,6 +182,95 @@ export default function SettingsPage() {
           </table>
         </div>
         <p className="foot-note pad">Sick leave pays the first 15 days in full, the next 30 at half pay and the last 45 unpaid. Maternity pays 45 days in full and 15 at half pay. These bands follow UAE law and are fixed in the rules.</p>
+      </div>
+    </div>
+  );
+}
+
+/** Suggested code from the name: initials, e.g. "Festival Leave" -> "FL". */
+function suggestCode(name: string, taken: string[]): string {
+  const words = name.toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(/\s+/).filter(Boolean);
+  let code = words.map((w) => w[0]).join('').slice(0, 8);
+  if (code.length < 2) code = (words[0] ?? '').slice(0, 3);
+  let out = code, i = 2;
+  while (taken.includes(out) || out === 'SL' || out === 'ML') out = `${code.slice(0, 7)}${i++}`;
+  return out;
+}
+
+function NewLeaveType({ existingCodes, onCancel, onCreated }: {
+  existingCodes: string[]; onCancel: () => void; onCreated: (t: LeaveType) => void;
+}) {
+  const [name, setName] = useState('');
+  const [code, setCode] = useState('');
+  const [codeTouched, setCodeTouched] = useState(false);
+  const [days, setDays] = useState<string>('');
+  const [countMode, setCountMode] = useState<LeaveType['countMode']>('WORKING');
+  const [paid, setPaid] = useState(true);
+  const [inProbation, setInProbation] = useState(false);
+  const [doc, setDoc] = useState(false);
+  const [once, setOnce] = useState(false);
+  const [gender, setGender] = useState<'' | 'MALE' | 'FEMALE'>('');
+  const [color, setColor] = useState('#8a6d3b');
+  const [description, setDescription] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const shownCode = codeTouched ? code : suggestCode(name, existingCodes);
+
+  async function create() {
+    setBusy(true); setError('');
+    try {
+      const t = await api.post<LeaveType>('/api/leave-types', {
+        name: name.trim(), code: shownCode, color, countMode, paid,
+        annualDays: days === '' ? null : Number(days),
+        allowDuringProbation: inProbation, requiresDocument: doc, oncePerEmployment: once,
+        gender: gender || null, description: description.trim() || null,
+      });
+      onCreated(t);
+    } catch (e) { setError((e as Error).message); setBusy(false); }
+  }
+
+  return (
+    <div className="new-type pad">
+      {error ? <Notice kind="error">{error}</Notice> : null}
+      <div className="form-grid">
+        <Field label="Name"><input autoFocus placeholder="e.g. Festival Leave" value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="Code" hint="Short code shown on requests and exports">
+          <input value={shownCode} maxLength={8} onChange={(e) => { setCodeTouched(true); setCode(e.target.value.toUpperCase()); }} />
+        </Field>
+        <Field label="Days per leave year" hint="Blank = no cap. Days beyond the allowance become loss of pay (LOP).">
+          <input type="number" min={0} max={366} step={0.5} placeholder="No cap" value={days} onChange={(e) => setDays(e.target.value)} />
+        </Field>
+        <Field label="Counts">
+          <select value={countMode} onChange={(e) => setCountMode(e.target.value as LeaveType['countMode'])}>
+            <option value="WORKING">Working days (skip weekends and holidays)</option>
+            <option value="CALENDAR">Calendar days</option>
+          </select>
+        </Field>
+        <Field label="Only for">
+          <select value={gender} onChange={(e) => setGender(e.target.value as '' | 'MALE' | 'FEMALE')}>
+            <option value="">Everyone</option>
+            <option value="FEMALE">Female employees</option>
+            <option value="MALE">Male employees</option>
+          </select>
+        </Field>
+        <Field label="Colour"><input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></Field>
+        <div className="field span2">
+          <span className="field-label">Rules</span>
+          <div className="role-picks">
+            <label className={`role-pick ${paid ? 'on' : ''}`}><input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} /> Paid</label>
+            <label className={`role-pick ${inProbation ? 'on' : ''}`}><input type="checkbox" checked={inProbation} onChange={(e) => setInProbation(e.target.checked)} /> Paid during probation</label>
+            <label className={`role-pick ${doc ? 'on' : ''}`}><input type="checkbox" checked={doc} onChange={(e) => setDoc(e.target.checked)} /> Needs a document</label>
+            <label className={`role-pick ${once ? 'on' : ''}`}><input type="checkbox" checked={once} onChange={(e) => setOnce(e.target.checked)} /> Once per employment</label>
+          </div>
+        </div>
+        <Field label="Description (shown when applying)">
+          <input placeholder="e.g. 2 days a year for your own festival: Diwali, Onam, Christmas…" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </Field>
+      </div>
+      <div className="new-type-actions">
+        <button className="btn btn-ghost" onClick={onCancel}>Cancel</button>
+        <button className="btn btn-primary" disabled={busy || !name.trim() || shownCode.length < 2} onClick={create}>{busy ? 'Adding…' : 'Add leave type'}</button>
       </div>
     </div>
   );

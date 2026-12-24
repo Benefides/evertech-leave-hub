@@ -126,6 +126,8 @@ async function main() {
   const irfan = await as('10008');
   p = await irfan.post('/api/requests/preview', { leaveTypeId: types.AL, startDate: '2027-01-11', endDate: '2027-01-12' });
   check('AL in probation is unpaid', p.data.unpaidDays === 2 && p.data.warnings.some((w: string) => w.includes('probation')), p.data);
+  // The live copy may have the certificate rule switched off; this check is about it being on.
+  await priyaSetup.call('PATCH', `/api/leave-types/${types.SL}`, { requiresDocument: true });
   p = await irfan.post('/api/requests/preview', { leaveTypeId: types.SL, startDate: '2027-01-11', endDate: '2027-01-11' });
   check('SL in probation is unpaid + needs certificate', p.data.unpaidDays === 1 && p.data.warnings.some((w: string) => w.includes('document')), p.data);
   p = await irfan.post('/api/requests/preview', { leaveTypeId: types.STL, startDate: '2027-01-11', endDate: '2027-01-11' });
@@ -225,6 +227,20 @@ async function main() {
   mid = await gmW.post(`/api/requests/${mid.data.id}/approve`, {});
   check('then HR Manager (HOD already done, not repeated)', mid.data.currentStage === 'HR_MANAGER', mid.data);
   await priyaSetup.call('PUT', '/api/settings', { stages: ['HOD', 'HR', 'HR_MANAGER', 'GM'] });
+
+  console.log('\nLeave types added by admin');
+  const ft = await priyaSetup.post('/api/leave-types', { name: 'Festival Leave', code: 'fl', annualDays: 2, paid: true, countMode: 'WORKING', description: 'Own festival' });
+  check('admin adds Festival Leave (code upper-cased)', ft.status === 201 && ft.data.code === 'FL' && ft.data.annualDays === 2, ft.data);
+  check('duplicate code refused', (await priyaSetup.post('/api/leave-types', { name: 'Again', code: 'FL' })).status === 409);
+  check('built-in codes SL/ML are reserved', (await priyaSetup.post('/api/leave-types', { name: 'X', code: 'SL' })).status === 400);
+  check('HR cannot add leave types', (await fatima.post('/api/leave-types', { name: 'Y', code: 'YY' })).status === 403);
+  check('new type offered to staff', (await jibin.get('/api/leave-types')).data.some((t: any) => t.code === 'FL'));
+  p = await jibin.post('/api/requests/preview', { leaveTypeId: ft.data.id, startDate: '2027-10-25', endDate: '2027-10-27' });
+  check('festival leave: 3 days → 2 paid + 1 LOP (2-day allowance)', p.data.days === 3 && p.data.fullPayDays === 2 && p.data.unpaidDays === 1, p.data);
+  const fb = (await jibin.get('/api/balances?scope=mine&asOf=2027-10-01')).data.rows[0].balances.find((x: any) => x.code === 'FL');
+  check('festival leave balance shows 2 days', fb && fb.available === 2, fb);
+  const off = await priyaSetup.call('PATCH', `/api/leave-types/${ft.data.id}`, { active: false });
+  check('admin can switch a type off', off.data.active === false && !(await jibin.get('/api/leave-types')).data.some((t: any) => t.code === 'FL'));
 
   console.log('\n/admin password sign-in');
   const cfg = (await anon.get('/api/auth/config')).data;
